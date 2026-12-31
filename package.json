@@ -1,0 +1,9 @@
+{
+  "name": "studio-agent",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.22" },
+  "scripts": { "start": "tsx server.ts", "check": "tsc --noEmit -p ." },
+  "dependencies": { "@fal-ai/client": "1.11.0-alpha.4", "tsx": "^4" },
+  "devDependencies": { "typescript": "^5", "@types/node": "^22" }
+}

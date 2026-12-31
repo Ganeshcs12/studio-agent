@@ -1,0 +1,194 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Studio agent</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f5fb;--side:#fff;--card:#fff;--ink:#1d1b2e;--line:#e3e0f0;--accent:#5b43d6}
+@media(prefers-color-scheme:dark){:root{--bg:#121119;--side:#191824;--card:#211f2e;--ink:#eeecf8;--line:#343147;--accent:#7b66ea}}
+*{box-sizing:border-box}
+body{font:16px/1.5 system-ui,sans-serif;margin:0;display:flex;height:100dvh;background:var(--bg);color:var(--ink)}
+nav{width:240px;overflow:auto;padding:16px;background:var(--side);border-right:1px solid var(--line)}
+nav::before{content:"✦ Studio agent";display:block;font-weight:700;font-size:18px;color:var(--accent);margin-bottom:16px}
+button,input{font:inherit;color:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+button{cursor:pointer}
+button:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.5;cursor:wait}
+nav button{display:block;width:100%;text-align:left;margin-bottom:6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#new,#send{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+#thread{flex:1;overflow:auto;padding:24px 16px}
+.msg{max-width:720px;margin:0 auto 16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.agent{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.user{text-align:right}
+.user>div{display:inline-block;background:var(--accent);color:#fff;padding:8px 14px;border-radius:14px;text-align:left}
+p.msg{font-size:24px;font-weight:600;text-align:center;margin-top:8vh}
+div.msg:not(.user):not(.agent){text-align:center}
+img,video{max-width:100%;max-height:60vh;border-radius:10px;display:block;margin-top:10px}
+.user img{margin-left:auto}
+fieldset{border:1px solid var(--line);border-radius:10px}
+progress{width:100%;accent-color:var(--accent)}
+form{display:flex;gap:8px;padding:12px 16px;flex-wrap:wrap;width:100%;max-width:760px;margin:0 auto}
+#file{width:100%;border:0;background:none;padding:0;font-size:14px}
+#text{flex:1;min-width:0}
+@media(max-width:600px){body{flex-direction:column}nav{width:auto;max-height:110px;border:0}nav::before{display:none}main{min-height:0}}
+/* Colourful theme */
+:root{--grad:linear-gradient(135deg,#7c3aed,#db2777 55%,#ea580c);--card:#ffffffe6;--side:#ffffffb3;--line:#e9d5ff}
+@media(prefers-color-scheme:dark){:root{--card:#221b33e6;--side:#1a1428b3;--line:#4c3575}}
+body{background:radial-gradient(at 15% 10%,#7c3aed33,transparent 45%),radial-gradient(at 90% 15%,#db277733,transparent 45%),radial-gradient(at 60% 95%,#f9731633,transparent 50%),var(--bg)}
+nav::before{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;font-size:22px}
+#new,#send,.user>div{background:var(--grad);border:0;color:#fff}
+p.msg{font-size:clamp(26px,4vw,40px);font-weight:800;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+div.msg:not(.user):not(.agent) button{width:min(440px,100%);text-align:left;padding:16px 20px;border-left:6px solid #7c3aed;box-shadow:0 6px 18px #7c3aed1f}
+div.msg:nth-of-type(2) button{border-left-color:#db2777}
+div.msg:nth-of-type(3) button{border-left-color:#ea580c}
+#thread button{transition:transform .15s}
+#thread button:hover{transform:translateY(-2px)}
+.agent{box-shadow:0 8px 24px #7c3aed22}
+#text{border:2px solid var(--line);border-radius:999px;padding:12px 20px}
+#send{border-radius:999px;padding:12px 26px}
+#file::file-selector-button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px 14px;margin-right:8px;cursor:pointer}
+@media(prefers-reduced-motion:reduce){#thread button{transition:none}}
+</style>
+<nav><button id="new">New chat</button><div id="list"></div></nav>
+<main><div id="thread"></div>
+<form id="form"><input type="file" id="file" accept="image/*" aria-label="Attach an image">
+<input id="text" placeholder="Describe an image" aria-label="Your request" required><button id="send">Send</button></form></main>
+<script>
+const $ = id => document.getElementById(id);
+let chats = [];
+try { chats = JSON.parse(localStorage.chats || "[]"); } catch {}
+let chat, busy = false;
+const save = () => { try { localStorage.chats = JSON.stringify(chats); } catch {} };
+function el(tag, text, parent) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text; // textContent stops injected HTML
+  parent?.append(e);
+  return e;
+}
+function open(c) { if (busy) return; chat = c; render(); }
+const fresh = () => ({ title: "", messages: [] });
+
+function render() {
+  $("list").replaceChildren();
+  chats.forEach(c => el("button", c.title, $("list")).onclick = () => open(c));
+  const t = $("thread");
+  t.replaceChildren();
+  if (!chat.messages.length) {
+    el("p", "What do you want to make? Try one:", t).className = "msg";
+    ["A product photo of a blue ceramic mug", "A watercolour painting of a hill station", "A poster for a college tech fest"]
+      .forEach(x => { const b = el("button", x, el("div", "", t)); b.parentElement.className = "msg"; b.onclick = () => { $("text").value = x; $("text").focus(); }; });
+  }
+  chat.messages.forEach(m => {
+    const d = el("div", "", t);
+    d.className = "msg " + m.role;
+    el("div", m.text, d);
+    if (m.image) el("img", "", d).src = m.image;
+    (m.artifacts || []).forEach(a => (a.files || []).forEach(f => {
+      if (f.mime_type.startsWith("image/")) { const i = el("img", "", d); i.src = f.url; i.alt = "Generated image"; el("button", "⬇ Download", d).onclick = () => download(f.url); }
+      else if (f.mime_type.startsWith("video/")) { const v = el("video", "", d); v.src = f.url; v.controls = true; }
+      else { const l = el("a", "Open file", d); l.href = f.url; l.target = "_blank"; }
+    }));
+    if (m.status === "queued" || m.status === "in_progress") el("progress", "", d);
+    if (m.error) el("strong", m.error.message + " Send your request again to retry.", d);
+    if (!busy) (m.pending || []).forEach(p => ask(d, m, p));
+  });
+  $("send").disabled = busy;
+  t.scrollTop = t.scrollHeight;
+}
+
+// The image is on another site, so fetch it first and then save the copy.
+async function download(url) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error();
+    const blob = await res.blob();
+    const link = el("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "studio-image." + (blob.type.split("/")[1] || "png");
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch {
+    location.assign(url); // fallback: show the image so it can be saved by hand
+  }
+}
+
+// Show the agent's question or approval inside the chat.
+function ask(parent, message, p) {
+  el("p", p.prompt, parent);
+  const reply = answer => stream("/api/answer", { responseId: message.id, requestId: p.id, answer }, message);
+  if (p.kind === "approval") {
+    p.accepted_answers.forEach(d => el("button", d, parent).onclick = () => reply({ kind: "approval", decision: d }));
+    return;
+  }
+  const fields = p.questions.map(q => {
+    const box = el("fieldset", "", parent);
+    el("legend", q.text, box);
+    const picks = q.options.map(o => {
+      const label = el("label", "", el("div", "", box));
+      const input = el("input", "", label);
+      input.type = q.multiple ? "checkbox" : "radio";
+      input.name = p.id + q.id;
+      input.value = o.id;
+      label.append(" " + o.label);
+      return input;
+    });
+    const other = q.allow_text ? el("input", "", box) : null;
+    if (other) other.placeholder = "Or type your answer";
+    return () => ({ question_id: q.id, selected_option_ids: picks.filter(i => i.checked).map(i => i.value), text: other?.value || undefined });
+  });
+  el("button", "Send answer", parent).onclick = () => reply({ kind: "answers", answers: fields.map(f => f()) });
+}
+
+async function stream(path, body, message) {
+  busy = true;
+  Object.assign(message, { status: "in_progress", pending: [], error: null });
+  render();
+  try {
+    const res = await fetch(path, { method: "POST", headers: { "x-app": "studio" }, body: JSON.stringify(body) });
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines.filter(Boolean)) {
+        const update = JSON.parse(line);
+        Object.assign(message, update); // each update is a full snapshot
+        if (update.conversation) chat.conversation = update.conversation;
+        render();
+      }
+    }
+  } catch {
+    message.error = { message: "The connection dropped." };
+  }
+  busy = false;
+  if (!message.error && ["queued", "in_progress"].includes(message.status)) message.error = { message: "The task stopped early." };
+  if (message.error) message.status = "failed";
+  save(); render();
+}
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  if (busy) return;
+  const text = $("text").value.trim(), file = $("file").files[0];
+  if (!text) return;
+  busy = true; $("send").disabled = true;
+  let image;
+  if (file) {
+    try {
+      const r = await fetch("/api/upload", { method: "POST", headers: { "x-app": "studio", "content-type": file.type }, body: file });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error.message);
+      image = data.url;
+    } catch (err) { busy = false; render(); return alert("Upload failed. " + err.message); }
+  }
+  if (!chat.title) { chat.title = text.slice(0, 40); chats.unshift(chat); }
+  const reply = { role: "agent", text: "" };
+  chat.messages.push({ role: "user", text, image }, reply);
+  $("form").reset();
+  stream("/api/run", { text, image, conversation: chat.conversation }, reply);
+};
+$("new").onclick = () => open(fresh());
+open(fresh());
+</script>
